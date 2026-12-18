@@ -1,0 +1,304 @@
+#include "finance.hpp"
+#include "sqlite_repository.hpp"
+
+#include <charconv>
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+
+using namespace finance;
+
+struct EndOfInput {};
+
+ExpenseId positiveId(std::string_view input) {
+    ExpenseId value = 0;
+    const auto parsed = std::from_chars(input.data(), input.data() + input.size(), value);
+    if (parsed.ec != std::errc{} || parsed.ptr != input.data() + input.size() || value <= 0) {
+        throw std::invalid_argument("Введите целое положительное число.");
+    }
+    return value;
+}
+
+Category parseCategory(std::string_view input) {
+    if (input.size() != 1 || input.front() < '1' || input.front() > '8') {
+        throw std::invalid_argument("Выберите номер категории от 1 до 8.");
+    }
+    return categoryFromNumber(input.front() - '0');
+}
+
+void printExpense(const Entry& entry) {
+    const auto& expense = entry.expense;
+    std::cout << "  #" << entry.id << "  " << expense.date().iso() << "  "
+              << formatAmount(expense.amount()) << "  ·  " << categoryName(expense.category()) << '\n';
+    if (!expense.note().empty()) {
+        std::cout << "      " << expense.note() << '\n';
+    }
+}
+
+class Console {
+public:
+    explicit Console(ExpenseRepository& repository) : repository_(repository) {}
+
+    void run(bool demo) {
+        std::cout << "ЛИЧНЫЕ ФИНАНСЫ\nУчёт и анализ расходов\n";
+        if (demo) {
+            std::cout << "Демонстрационная база · октябрь и ноябрь 2026 года\n"
+                      << "Изменения действуют до выхода из программы.\n";
+        }
+
+        try {
+            menu();
+        } catch (const EndOfInput&) {
+            std::cout << '\n';
+        }
+    }
+
+private:
+    void menu() {
+        while (true) {
+            std::cout << "\n────────────────────────────────────────\n"
+                      << "1  Добавить расход     4  Удалить расход\n"
+                      << "2  Журнал расходов    5  Отчёт по категориям\n"
+                      << "3  Изменить расход     6  Отчёт по месяцам\n"
+                      << "0  Выйти\n";
+            try {
+                const auto choice = ask("Действие");
+                if (choice == "0") {
+                    return;
+                }
+                if (choice == "1") {
+                    add();
+                } else if (choice == "2") {
+                    list();
+                } else if (choice == "3") {
+                    edit();
+                } else if (choice == "4") {
+                    remove();
+                } else if (choice == "5") {
+                    report(CategoryReport{});
+                } else if (choice == "6") {
+                    report(MonthlyReport{});
+                } else {
+                    std::cout << "Выберите пункт от 0 до 6.\n";
+                }
+            } catch (const std::invalid_argument& error) {
+                std::cout << error.what() << '\n';
+            } catch (const std::runtime_error& error) {
+                std::cout << "Ошибка: " << error.what() << '\n';
+            }
+        }
+    }
+
+    static std::string ask(std::string_view prompt) {
+        std::cout << prompt << " > " << std::flush;
+        std::string input;
+        if (!std::getline(std::cin, input)) {
+            throw EndOfInput{};
+        }
+        const auto start = input.find_first_not_of(" \t\r");
+        if (start == std::string::npos) {
+            return {};
+        }
+        return input.substr(start, input.find_last_not_of(" \t\r") - start + 1);
+    }
+
+    template <typename Parse>
+    static auto read(std::string_view prompt, Parse parse) {
+        while (true) {
+            try {
+                return parse(ask(prompt));
+            } catch (const std::invalid_argument& error) {
+                std::cout << error.what() << '\n';
+            }
+        }
+    }
+
+    static void printCategories() {
+        for (const auto category : categories) {
+            std::cout << "  " << static_cast<int>(category) << "  " << categoryName(category) << '\n';
+        }
+    }
+
+    static Expense readExpense(const Expense* current = nullptr) {
+        if (current) {
+            std::cout << "Пустая строка сохраняет текущее значение. Дефис очищает комментарий.\n";
+        }
+        const auto date = read("Дата (ГГГГ-ММ-ДД)", [current](const auto& value) {
+            return current && value.empty() ? current->date() : Date::parse(value);
+        });
+        const auto amount = read("Сумма в рублях", [current](const auto& value) {
+            return current && value.empty() ? current->amount() : parseAmount(value);
+        });
+        printCategories();
+        const auto category = read("Категория", [current](const auto& value) {
+            return current && value.empty() ? current->category() : parseCategory(value);
+        });
+        return read("Комментарий", [&](const std::string& value) {
+            if (current && value.empty()) {
+                return Expense(date, category, amount, current->note());
+            }
+            return Expense(date, category, amount, current && value == "-" ? std::string{} : value);
+        });
+    }
+
+    static Filter readFilter() {
+        std::cout << "Оставьте поле пустым, чтобы пропустить фильтр. Даты включены в период.\n";
+        const auto from = read("С даты (ГГГГ-ММ-ДД)", [](const auto& value) -> std::optional<Date> {
+            return value.empty() ? std::nullopt : std::optional<Date>(Date::parse(value));
+        });
+        const auto period = read("По дату (ГГГГ-ММ-ДД)", [&](const auto& value) {
+            const auto to = value.empty() ? std::nullopt : std::optional<Date>(Date::parse(value));
+            return Filter(from, to);
+        });
+        printCategories();
+        const auto category = read("Категория (Enter · все)", [](const auto& value) -> std::optional<Category> {
+            return value.empty() ? std::nullopt : std::optional<Category>(parseCategory(value));
+        });
+        return Filter(period.from(), period.to(), category);
+    }
+
+    void add() {
+        const auto id = repository_.add(readExpense());
+        std::cout << "Расход #" << id << " добавлен.\n";
+    }
+
+    void list() const {
+        std::cout << "\nЖурнал расходов\n";
+        const auto entries = repository_.list(readFilter());
+        if (entries.empty()) {
+            std::cout << "Расходов по заданным условиям нет.\n";
+            return;
+        }
+        std::cout << "\nЗаписей: " << entries.size() << "\n";
+        for (const auto& entry : entries) {
+            printExpense(entry);
+        }
+    }
+
+    std::optional<Entry> selectExpense() const {
+        const auto id = read("Номер расхода из журнала", positiveId);
+        const auto entry = repository_.find(id);
+        if (entry) {
+            printExpense(*entry);
+        } else {
+            std::cout << "Расход #" << id << " не найден.\n";
+        }
+        return entry;
+    }
+
+    void edit() {
+        if (const auto entry = selectExpense()) {
+            if (repository_.update(*entry, readExpense(&entry->expense))) {
+                std::cout << "Расход #" << entry->id << " обновлён.\n";
+            } else {
+                std::cout << "Запись изменилась. Откройте её снова.\n";
+            }
+        }
+    }
+
+    void remove() {
+        const auto entry = selectExpense();
+        if (!entry) {
+            return;
+        }
+        const auto confirmed = read("Удалить расход? (д/н)", [](const auto& value) {
+            if (value != "д" && value != "н") {
+                throw std::invalid_argument("Введите «д» для удаления или «н» для отмены.");
+            }
+            return value == "д";
+        });
+        if (!confirmed) {
+            std::cout << "Удаление отменено.\n";
+        } else if (repository_.remove(*entry)) {
+            std::cout << "Расход #" << entry->id << " удалён.\n";
+        } else {
+            std::cout << "Запись изменилась. Откройте её снова.\n";
+        }
+    }
+
+    void report(const Report& reportType) const {
+        std::cout << '\n' << reportType.title() << '\n';
+        const auto data = reportType.calculate(repository_.list(readFilter()));
+        std::cout << "\nИтого: " << formatAmount(data.total.amount)
+                  << "  ·  записей: " << data.total.count << '\n';
+        if (data.rows.empty()) {
+            std::cout << "Расходов по заданным условиям нет.\n";
+            return;
+        }
+        for (const auto& row : data.rows) {
+            const auto share = static_cast<long double>(row.totals.amount) / data.total.amount;
+            const auto tenths = std::lround(share * 1000);
+            const auto filled = std::lround(share * 24);
+            std::cout << "\n  " << row.label << "  ·  " << formatAmount(row.totals.amount)
+                      << "  ·  " << tenths / 10 << ',' << tenths % 10 << " %"
+                      << "  ·  записей: " << row.totals.count << "\n  ";
+            for (int position = 0; position < 24; ++position) {
+                std::cout << (position < filled ? "█" : "░");
+            }
+            std::cout << '\n';
+        }
+    }
+
+    ExpenseRepository& repository_;
+};
+
+void seedDemo(ExpenseRepository& repository) {
+    struct Example {
+        const char* date;
+        Category category;
+        Kopecks amount;
+        const char* note;
+    };
+    const Example rows[]{
+        {"2026-10-01", Category::Housing, 1'850'000, "Аренда"},
+        {"2026-10-04", Category::Groceries, 276'540, "Продукты на неделю"},
+        {"2026-10-09", Category::Transport, 94'000, "Проезд"},
+        {"2026-10-24", Category::Leisure, 158'060, "Кино и кафе"},
+        {"2026-11-01", Category::Housing, 1'850'000, "Аренда"},
+        {"2026-11-03", Category::Groceries, 322'055, "Продукты на неделю"},
+        {"2026-11-05", Category::Transport, 112'000, "Проезд"},
+        {"2026-11-09", Category::Health, 234'000, "Аптека"},
+        {"2026-11-12", Category::Education, 150'000, "Книги"},
+        {"2026-11-19", Category::Groceries, 189'045, "Супермаркет"},
+        {"2026-11-28", Category::Leisure, 99'500, "Выставка"},
+    };
+    for (const auto& row : rows) {
+        repository.add(Expense(Date::parse(row.date), row.category, row.amount, row.note));
+    }
+}
+
+void usage(std::ostream& output) {
+    output << "Запуск: expenses [--demo | --data ПУТЬ | --help]\n"
+           << "По умолчанию используется файл expenses.sqlite3 в текущей папке.\n"
+           << "--demo  Открыть демонстрационную базу в памяти.\n"
+           << "--data  Открыть или создать базу по указанному пути.\n";
+}
+
+} // namespace
+
+int main(int argc, char* argv[]) {
+    const std::string_view option = argc > 1 ? argv[1] : "";
+    if (argc == 2 && option == "--help") {
+        usage(std::cout);
+        return 0;
+    }
+    const bool demo = argc == 2 && option == "--demo";
+    const bool customFile = argc == 3 && option == "--data" && argv[2][0] != '\0'
+                            && std::string_view(argv[2]) != ":memory:";
+    if (argc != 1 && !demo && !customFile) {
+        usage(std::cerr);
+        return 2;
+    }
+    try {
+        SqliteExpenseRepository repository(demo ? ":memory:" : customFile ? argv[2] : "expenses.sqlite3");
+        if (demo) {
+            seedDemo(repository);
+        }
+        Console(repository).run(demo);
+    } catch (const std::exception& error) {
+        std::cerr << "Ошибка: " << error.what() << '\n';
+        return 1;
+    }
+}
