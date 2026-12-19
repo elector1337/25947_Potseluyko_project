@@ -8,7 +8,10 @@ namespace finance {
 namespace {
 
 [[noreturn]] void databaseError(sqlite3* database, std::string_view action) {
-    const char* message = database ? sqlite3_errmsg(database) : "SQLite не выделила память";
+    const char* message = "SQLite не выделила память";
+    if (database) {
+        message = sqlite3_errmsg(database);
+    }
     throw std::runtime_error(std::string(action) + ": " + message);
 }
 

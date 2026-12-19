@@ -132,37 +132,58 @@ private:
             std::cout << "Пустая строка сохраняет текущее значение. Дефис очищает комментарий.\n";
         }
         const auto date = read("Дата (ГГГГ-ММ-ДД)", [current](const auto& value) {
-            return current && value.empty() ? current->date() : Date::parse(value);
+            if (current && value.empty()) {
+                return current->date();
+            }
+            return Date::parse(value);
         });
         const auto amount = read("Сумма в рублях", [current](const auto& value) {
-            return current && value.empty() ? current->amount() : parseAmount(value);
+            if (current && value.empty()) {
+                return current->amount();
+            }
+            return parseAmount(value);
         });
         printCategories();
         const auto category = read("Категория", [current](const auto& value) {
-            return current && value.empty() ? current->category() : parseCategory(value);
+            if (current && value.empty()) {
+                return current->category();
+            }
+            return parseCategory(value);
         });
         return read("Комментарий", [&](const std::string& value) {
             if (current && value.empty()) {
                 return Expense(date, category, amount, current->note());
             }
             // дефис очищает комментарий только в режиме редактирования
-            return Expense(date, category, amount, current && value == "-" ? std::string{} : value);
+            if (current && value == "-") {
+                return Expense(date, category, amount, {});
+            }
+            return Expense(date, category, amount, value);
         });
     }
 
     static Filter readFilter() {
         std::cout << "Оставьте поле пустым, чтобы пропустить фильтр. Даты включены в период.\n";
         const auto from = read("С даты (ГГГГ-ММ-ДД)", [](const auto& value) -> std::optional<Date> {
-            return value.empty() ? std::nullopt : std::optional<Date>(Date::parse(value));
+            if (value.empty()) {
+                return std::nullopt;
+            }
+            return Date::parse(value);
         });
         // проверяем обе границы сразу, чтобы повторно запросить только конечную дату
         const auto period = read("По дату (ГГГГ-ММ-ДД)", [&](const auto& value) {
-            const auto to = value.empty() ? std::nullopt : std::optional<Date>(Date::parse(value));
+            std::optional<Date> to;
+            if (!value.empty()) {
+                to = Date::parse(value);
+            }
             return Filter(from, to);
         });
         printCategories();
         const auto category = read("Категория (Enter · все)", [](const auto& value) -> std::optional<Category> {
-            return value.empty() ? std::nullopt : std::optional<Category>(parseCategory(value));
+            if (value.empty()) {
+                return std::nullopt;
+            }
+            return parseCategory(value);
         });
         return Filter(period.from(), period.to(), category);
     }
@@ -245,7 +266,11 @@ private:
                       << "  ·  " << tenths / 10 << ',' << tenths % 10 << " %"
                       << "  ·  записей: " << row.totals.count << "\n  ";
             for (int position = 0; position < 24; ++position) {
-                std::cout << (position < filled ? "█" : "░");
+                if (position < filled) {
+                    std::cout << "█";
+                } else {
+                    std::cout << "░";
+                }
             }
             std::cout << '\n';
         }
@@ -291,7 +316,10 @@ void usage(std::ostream& output) {
 }
 
 int main(int argc, char* argv[]) {
-    const std::string_view option = argc > 1 ? argv[1] : "";
+    std::string_view option;
+    if (argc > 1) {
+        option = argv[1];
+    }
     if (argc == 2 && option == "--help") {
         usage(std::cout);
         return 0;
@@ -305,8 +333,14 @@ int main(int argc, char* argv[]) {
         return 2;
     }
     try {
+        const char* databasePath = "expenses.sqlite3";
         // демонстрационная база живёт в памяти до выхода из программы
-        SqliteExpenseRepository repository(demo ? ":memory:" : customFile ? argv[2] : "expenses.sqlite3");
+        if (demo) {
+            databasePath = ":memory:";
+        } else if (customFile) {
+            databasePath = argv[2];
+        }
+        SqliteExpenseRepository repository(databasePath);
         if (demo) {
             seedDemo(repository);
         }

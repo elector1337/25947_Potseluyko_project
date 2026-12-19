@@ -36,7 +36,10 @@ void accumulate(Totals& totals, Kopecks amount) {
 Kopecks parseAmount(std::string_view input) {
     const auto separator = input.find_first_of(".,");
     const auto rubles = input.substr(0, separator);
-    const auto fraction = separator == input.npos ? std::string_view{} : input.substr(separator + 1);
+    std::string_view fraction;
+    if (separator != input.npos) {
+        fraction = input.substr(separator + 1);
+    }
     if (!digits(rubles) || (separator != input.npos && (!digits(fraction) || fraction.size() > 2))) {
         throw std::invalid_argument("Введите сумму в рублях, например 1250,50.");
     }
@@ -68,8 +71,11 @@ std::string formatAmount(Kopecks amount) {
         position -= 3;
         rubles.insert(position, " ");
     }
-    const auto fraction = std::to_string(amount % 100);
-    return rubles + "," + (fraction.size() == 1 ? "0" : "") + fraction + " ₽";
+    auto fraction = std::to_string(amount % 100);
+    if (fraction.size() == 1) {
+        fraction.insert(fraction.begin(), '0');
+    }
+    return rubles + "," + fraction + " ₽";
 }
 
 Date::Date(std::string iso) : iso_(std::move(iso)) {}
@@ -90,7 +96,10 @@ Date Date::parse(std::string_view input) {
 
     // годы, кратные 100, високосные только при делимости на 400
     const bool leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    const int lastDay = days[month - 1] + (month == 2 && leap ? 1 : 0);
+    int lastDay = days[month - 1];
+    if (month == 2 && leap) {
+        ++lastDay;
+    }
     if (day < 1 || day > lastDay) {
         throw std::invalid_argument("Такой даты в календаре нет.");
     }
