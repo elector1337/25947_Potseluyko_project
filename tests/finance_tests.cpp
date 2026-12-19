@@ -1,95 +1,139 @@
 #include "finance.hpp"
 #include "sqlite_repository.hpp"
 
-#include <iostream>
+#include <gtest/gtest.h>
 #include <stdexcept>
 
 namespace {
 
 using namespace finance;
 
-void check(bool condition, std::string_view message) {
-    if (!condition) {
-        throw std::runtime_error(std::string(message));
-    }
+TEST(DateTest, AcceptsLeapDays) {
+    EXPECT_EQ(Date::parse("2024-02-29").month(), "2024-02");
+    EXPECT_EQ(Date::parse("2000-02-29").iso(), "2000-02-29");
 }
 
-template <typename Function>
-void rejects(Function function, std::string_view message) {
-    try {
-        function();
-    } catch (const std::invalid_argument&) {
-        return;
-    }
-    throw std::runtime_error(std::string(message));
-}
-
-void validationTests() {
-    check(Date::parse("2024-02-29").month() == "2024-02", "Високосный день");
-    check(Date::parse("2000-02-29").iso() == "2000-02-29", "Правило для года, кратного 400");
+TEST(DateTest, RejectsInvalidDates) {
     for (const auto* date : {"1900-02-29", "2026-04-31", "2026-2-01", "2026-01-00", "0000-01-01"}) {
-        rejects([date] { Date::parse(date); }, date);
+        SCOPED_TRACE(date);
+        EXPECT_THROW(Date::parse(date), std::invalid_argument);
     }
-    check(parseAmount("0,01") + parseAmount("0.09") + parseAmount("0,2") == 30, "Точность копеек");
-    check(parseAmount("999999999.99") == maxExpense, "Предельная сумма");
-    check(formatAmount(maxExpense) == "999 999 999,99 ₽", "Формат суммы");
-    for (const auto* input : {"0", "-1", "25.", "2,555", "1e2", "1000000000", "1,20.3"}) {
-        rejects([input] { parseAmount(input); }, input);
-    }
-    rejects([] { Filter(Date::parse("2026-11-02"), Date::parse("2026-11-01")); }, "Обратный интервал");
-    rejects([] { categoryFromNumber(9); }, "Категория вне справочника");
 }
 
-void repositoryAndReportTests() {
-    SqliteExpenseRepository repository(":memory:");
-    const CategoryReport categoriesReport;
-    const MonthlyReport monthlyReport;
-    check(monthlyReport.calculate(repository.list({})).rows.empty(), "Пустой отчёт");
+TEST(AmountTest, ParsesAndFormatsExactKopecks) {
+    EXPECT_EQ(parseAmount("0,01") + parseAmount("0.09") + parseAmount("0,2"), 30);
+    EXPECT_EQ(parseAmount("999999999.99"), maxExpense);
+    EXPECT_EQ(formatAmount(maxExpense), "999 999 999,99 ₽");
+}
 
-    const auto october = Date::parse("2026-10-31");
-    const auto november = Date::parse("2026-11-01");
-    const auto first = repository.add(Expense(october, Category::Groceries, 10, "Крупа"));
-    const auto second = repository.add(Expense(november, Category::Groceries, 20, "Овощи"));
-    const auto third = repository.add(Expense(november, Category::Transport, 100, "Билет 'туда'"));
+TEST(AmountTest, RejectsInvalidAmounts) {
+    for (const auto* amount : {"0", "-1", "25.", "2,555", "1e2", "1000000000", "1,20.3"}) {
+        SCOPED_TRACE(amount);
+        EXPECT_THROW(parseAmount(amount), std::invalid_argument);
+    }
+}
+
+TEST(FilterTest, RejectsInvertedDateRange) {
+    EXPECT_THROW(Filter(Date::parse("2026-11-02"), Date::parse("2026-11-01")), std::invalid_argument);
+}
+
+TEST(CategoryTest, RejectsUnknownCategory) {
+    EXPECT_THROW(categoryFromNumber(9), std::invalid_argument);
+}
+
+TEST(ReportTest, ReturnsZeroTotalsForEmptySelection) {
+    const auto report = MonthlyReport{}.calculate({});
+    EXPECT_EQ(report.total.amount, 0);
+    EXPECT_EQ(report.total.count, 0u);
+    EXPECT_TRUE(report.rows.empty());
+}
+
+class ExpenseRepositoryTest : public testing::Test {
+protected:
+    void SetUp() override {
+        first = repository.add(Expense(october, Category::Groceries, 10, "Крупа"));
+        second = repository.add(Expense(november, Category::Groceries, 20, "Овощи"));
+        third = repository.add(Expense(november, Category::Transport, 100, "Билет 'туда'"));
+    }
+
+    SqliteExpenseRepository repository{":memory:"};
+    const Date october = Date::parse("2026-10-31");
+    const Date november = Date::parse("2026-11-01");
+    ExpenseId first = 0;
+    ExpenseId second = 0;
+    ExpenseId third = 0;
+};
+
+TEST_F(ExpenseRepositoryTest, SortsByDateAndIdAndPreservesNotes) {
     const auto entries = repository.list({});
-    check(entries.size() == 3 && entries.front().id == third, "Сортировка по дате и номеру");
-    check(repository.find(third)->expense.note() == "Билет 'туда'", "Сохранение комментария");
-    check(repository.list(Filter(october, october)).front().id == first, "Обе границы включены");
-    const auto filtered = repository.list(Filter(november, {}, Category::Groceries));
-    check(filtered.size() == 1 && filtered.front().id == second, "Совместный фильтр");
-    check(repository.list(Filter({}, october)).size() == 1, "Только верхняя граница");
-    check(repository.list(Filter({}, {}, Category::Transport)).size() == 1, "Только категория");
+    ASSERT_EQ(entries.size(), 3u);
+    EXPECT_EQ(entries[0].id, third);
+    EXPECT_EQ(entries[1].id, second);
+    EXPECT_EQ(entries[2].id, first);
 
-    const auto byCategory = categoriesReport.calculate(entries);
-    check(byCategory.total.amount == 130 && byCategory.total.count == 3, "Общий итог и число записей");
-    check(byCategory.rows.size() == 2 && byCategory.rows.front().label == "Транспорт",
-          "Сортировка категорий по сумме");
-    check(byCategory.rows.back().totals.amount == 30 && byCategory.rows.back().totals.count == 2,
-          "Группировка по категории");
-    const auto byMonth = monthlyReport.calculate(entries);
-    check(byMonth.rows.size() == 2 && byMonth.rows[0].label == "2026-10" &&
-          byMonth.rows[0].totals.amount == 10 && byMonth.rows[1].totals.amount == 120,
-          "Группировка по месяцам и сортировка по времени");
-
-    const auto oldEntry = *repository.find(first);
-    const Expense moved(november, Category::Transport, 25, "");
-    check(repository.update(oldEntry, moved), "Изменение существующей записи");
-    check(!repository.update(oldEntry, moved) && !repository.remove(oldEntry), "Защита от устаревших изменений");
-    check(monthlyReport.calculate(repository.list({})).rows.size() == 1, "Пересчёт после изменения месяца");
-    check(repository.remove(*repository.find(first)) && !repository.find(first), "Удаление записи");
-    check(categoriesReport.calculate(repository.list({})).total.amount == 120, "Пересчёт после удаления");
-    check(repository.add(moved) > third, "Уникальность номера после удаления");
+    const auto entry = repository.find(third);
+    ASSERT_TRUE(entry.has_value());
+    EXPECT_EQ(entry->expense.note(), "Билет 'туда'");
 }
 
-} // namespace
+TEST_F(ExpenseRepositoryTest, CombinesCategoryAndInclusiveDateFilters) {
+    const auto onBoundary = repository.list(Filter(october, october));
+    ASSERT_EQ(onBoundary.size(), 1u);
+    EXPECT_EQ(onBoundary.front().id, first);
 
-int main() {
-    try {
-        validationTests();
-        repositoryAndReportTests();
-        std::cout << "Проверки модели, хранилища и отчётов пройдены.\n";
-    } catch (const std::exception& error) {
-        std::cerr << "Проверка не пройдена: " << error.what() << '\n';
-        return 1;
-    }
+    const auto filtered = repository.list(Filter(november, {}, Category::Groceries));
+    ASSERT_EQ(filtered.size(), 1u);
+    EXPECT_EQ(filtered.front().id, second);
+    EXPECT_EQ(repository.list(Filter({}, october)).size(), 1u);
+    EXPECT_EQ(repository.list(Filter({}, {}, Category::Transport)).size(), 1u);
+}
+
+TEST_F(ExpenseRepositoryTest, GroupsByCategoryAndSortsByAmount) {
+    const auto report = CategoryReport{}.calculate(repository.list({}));
+    EXPECT_EQ(report.total.amount, 130);
+    EXPECT_EQ(report.total.count, 3u);
+    ASSERT_EQ(report.rows.size(), 2u);
+    EXPECT_EQ(report.rows[0].label, "Транспорт");
+    EXPECT_EQ(report.rows[0].totals.amount, 100);
+    EXPECT_EQ(report.rows[1].label, "Продукты");
+    EXPECT_EQ(report.rows[1].totals.amount, 30);
+    EXPECT_EQ(report.rows[1].totals.count, 2u);
+}
+
+TEST_F(ExpenseRepositoryTest, GroupsByMonthInCalendarOrder) {
+    const auto report = MonthlyReport{}.calculate(repository.list({}));
+    ASSERT_EQ(report.rows.size(), 2u);
+    EXPECT_EQ(report.rows[0].label, "2026-10");
+    EXPECT_EQ(report.rows[0].totals.amount, 10);
+    EXPECT_EQ(report.rows[1].label, "2026-11");
+    EXPECT_EQ(report.rows[1].totals.amount, 120);
+}
+
+TEST_F(ExpenseRepositoryTest, RejectsChangesUsingAnOldVersion) {
+    const auto oldEntry = repository.find(first);
+    ASSERT_TRUE(oldEntry.has_value());
+    const Expense moved(november, Category::Transport, 25, "");
+    ASSERT_TRUE(repository.update(*oldEntry, moved));
+    EXPECT_FALSE(repository.update(*oldEntry, moved));
+    EXPECT_FALSE(repository.remove(*oldEntry));
+}
+
+TEST_F(ExpenseRepositoryTest, RecalculatesReportsAfterUpdateAndRemoval) {
+    const auto oldEntry = repository.find(first);
+    ASSERT_TRUE(oldEntry.has_value());
+    const Expense moved(november, Category::Transport, 25, "");
+    ASSERT_TRUE(repository.update(*oldEntry, moved));
+    const auto byMonth = MonthlyReport{}.calculate(repository.list({}));
+    ASSERT_EQ(byMonth.rows.size(), 1u);
+    EXPECT_EQ(byMonth.rows.front().label, "2026-11");
+    EXPECT_EQ(byMonth.rows.front().totals.amount, 145);
+
+    const auto updated = repository.find(first);
+    ASSERT_TRUE(updated.has_value());
+    ASSERT_TRUE(repository.remove(*updated));
+    EXPECT_FALSE(repository.find(first).has_value());
+    EXPECT_EQ(CategoryReport{}.calculate(repository.list({})).total.amount, 120);
+    EXPECT_GT(repository.add(moved), third);
+}
+
 }

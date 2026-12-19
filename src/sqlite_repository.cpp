@@ -82,7 +82,7 @@ Entry readEntry(const Statement& query) {
 
 constexpr auto selectEntries = "SELECT id, spent_on, category, amount, note, version FROM expenses";
 
-} // namespace
+}
 
 void SqliteExpenseRepository::CloseDatabase::operator()(sqlite3* database) const {
     sqlite3_close(database);
@@ -184,4 +184,4 @@ bool SqliteExpenseRepository::remove(const Entry& previous) {
     return sqlite3_changes(database_.get()) == 1;
 }
 
-} // namespace finance
+}

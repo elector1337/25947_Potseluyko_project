@@ -26,4 +26,4 @@ private:
     std::unique_ptr<sqlite3, CloseDatabase> database_;
 };
 
-} // namespace finance
+}

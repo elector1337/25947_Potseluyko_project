@@ -30,7 +30,7 @@ void accumulate(Totals& totals, Kopecks amount) {
     ++totals.count;
 }
 
-} // namespace
+}
 
 Kopecks parseAmount(std::string_view input) {
     const auto separator = input.find_first_of(".,");
@@ -174,4 +174,4 @@ void CategoryReport::order(std::vector<ReportRow>& rows) const {
 std::string_view MonthlyReport::title() const { return "Расходы по месяцам"; }
 std::string MonthlyReport::group(const Expense& expense) const { return expense.date().month(); }
 
-} // namespace finance
+}

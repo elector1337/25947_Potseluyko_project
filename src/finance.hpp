@@ -126,4 +126,4 @@ private:
     std::string group(const Expense& expense) const override;
 };
 
-} // namespace finance
+}

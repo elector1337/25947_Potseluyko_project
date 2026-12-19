@@ -276,7 +276,7 @@ void usage(std::ostream& output) {
            << "--data  Открыть или создать базу по указанному пути.\n";
 }
 
-} // namespace
+}
 
 int main(int argc, char* argv[]) {
     const std::string_view option = argc > 1 ? argv[1] : "";
