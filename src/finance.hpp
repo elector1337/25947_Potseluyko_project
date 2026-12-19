@@ -23,10 +23,12 @@ public:
     std::string month() const;
 
 private:
+    // создать дату из строки можно через parse, который проверяет календарь
     explicit Date(std::string iso);
     std::string iso_;
 };
 
+// числовые коды категорий сохраняются в базе, поэтому порядок элементов важен
 enum class Category { Groceries = 1, Transport, Housing, Health, Leisure, Shopping, Education, Other };
 inline constexpr std::array<Category, 8> categories{
     Category::Groceries, Category::Transport, Category::Housing, Category::Health,
@@ -46,18 +48,21 @@ public:
     const std::string& note() const;
 
 private:
+    // дата хранится по значению и живёт столько же, сколько сам расход
     Date date_;
     Category category_;
     Kopecks amount_;
     std::string note_;
 };
 
+// запись журнала дополняет расход номером и версией из базы
 struct Entry {
     ExpenseId id;
     Expense expense;
     std::int64_t version = 0;
 };
 
+// пустое поле означает, что соответствующее условие отбора пропускается
 class Filter {
 public:
     Filter(std::optional<Date> from = {}, std::optional<Date> to = {},
@@ -73,8 +78,10 @@ private:
     std::optional<Category> category_;
 };
 
+// меню работает с этим интерфейсом и получает доступ к операциям хранилища
 class ExpenseRepository {
 public:
+    // при удалении через указатель на интерфейс сначала разрушается объект наследника
     virtual ~ExpenseRepository() = default;
     virtual ExpenseId add(const Expense& expense) = 0;
     virtual std::optional<Entry> find(ExpenseId id) const = 0;
@@ -93,6 +100,7 @@ struct ReportRow {
     Totals totals;
 };
 
+// общий итог относится ко всей выборке, а строки содержат итоги по группам
 struct ReportData {
     Totals total;
     std::vector<ReportRow> rows;
@@ -102,6 +110,7 @@ class Report {
 public:
     virtual ~Report() = default;
     virtual std::string_view title() const = 0;
+    // общий алгоритм расчёта вызывает виртуальные методы группировки и сортировки
     ReportData calculate(const std::vector<Entry>& entries) const;
 
 private:

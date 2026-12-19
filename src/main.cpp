@@ -15,6 +15,7 @@ struct EndOfInput {};
 ExpenseId positiveId(std::string_view input) {
     ExpenseId value = 0;
     const auto parsed = std::from_chars(input.data(), input.data() + input.size(), value);
+    // проверяем остаток строки, чтобы ввод вроде 12abc не прошёл как номер 12
     if (parsed.ec != std::errc{} || parsed.ptr != input.data() + input.size() || value <= 0) {
         throw std::invalid_argument("Введите целое положительное число.");
     }
@@ -92,11 +93,14 @@ private:
     }
 
     static std::string ask(std::string_view prompt) {
+        // сразу выводим приглашение к вводу, даже если в конце нет перевода строки
         std::cout << prompt << " > " << std::flush;
         std::string input;
         if (!std::getline(std::cin, input)) {
+            // конец ввода завершает работу даже посреди заполнения полей
             throw EndOfInput{};
         }
+        // убираем пробелы по краям, чтобы ввод из одних пробелов считался пустым
         const auto start = input.find_first_not_of(" \t\r");
         if (start == std::string::npos) {
             return {};
@@ -104,6 +108,7 @@ private:
         return input.substr(start, input.find_last_not_of(" \t\r") - start + 1);
     }
 
+    // при ошибке проверки снова запрашиваем то же поле
     template <typename Parse>
     static auto read(std::string_view prompt, Parse parse) {
         while (true) {
@@ -121,6 +126,7 @@ private:
         }
     }
 
+    // при редактировании пустой ввод сохраняет прежнее значение
     static Expense readExpense(const Expense* current = nullptr) {
         if (current) {
             std::cout << "Пустая строка сохраняет текущее значение. Дефис очищает комментарий.\n";
@@ -139,6 +145,7 @@ private:
             if (current && value.empty()) {
                 return Expense(date, category, amount, current->note());
             }
+            // дефис очищает комментарий только в режиме редактирования
             return Expense(date, category, amount, current && value == "-" ? std::string{} : value);
         });
     }
@@ -148,6 +155,7 @@ private:
         const auto from = read("С даты (ГГГГ-ММ-ДД)", [](const auto& value) -> std::optional<Date> {
             return value.empty() ? std::nullopt : std::optional<Date>(Date::parse(value));
         });
+        // проверяем обе границы сразу, чтобы повторно запросить только конечную дату
         const auto period = read("По дату (ГГГГ-ММ-ДД)", [&](const auto& value) {
             const auto to = value.empty() ? std::nullopt : std::optional<Date>(Date::parse(value));
             return Filter(from, to);
@@ -223,12 +231,14 @@ private:
         const auto data = reportType.calculate(repository_.list(readFilter()));
         std::cout << "\nИтого: " << formatAmount(data.total.amount)
                   << "  ·  записей: " << data.total.count << '\n';
+        // при пустой выборке итог равен нулю, поэтому доли считать нельзя
         if (data.rows.empty()) {
             std::cout << "Расходов по заданным условиям нет.\n";
             return;
         }
         for (const auto& row : data.rows) {
             const auto share = static_cast<long double>(row.totals.amount) / data.total.amount;
+            // округляем долю отдельно для процентов и полосы из 24 символов
             const auto tenths = std::lround(share * 1000);
             const auto filled = std::lround(share * 24);
             std::cout << "\n  " << row.label << "  ·  " << formatAmount(row.totals.amount)
@@ -241,6 +251,7 @@ private:
         }
     }
 
+    // консоль пользуется хранилищем, которое создаётся и живёт в main
     ExpenseRepository& repository_;
 };
 
@@ -264,6 +275,7 @@ void seedDemo(ExpenseRepository& repository) {
         {"2026-11-19", Category::Groceries, 189'045, "Супермаркет"},
         {"2026-11-28", Category::Leisure, 99'500, "Выставка"},
     };
+    // демонстрационные записи проходят ту же проверку и сохранение, что и обычные
     for (const auto& row : rows) {
         repository.add(Expense(Date::parse(row.date), row.category, row.amount, row.note));
     }
@@ -284,6 +296,7 @@ int main(int argc, char* argv[]) {
         usage(std::cout);
         return 0;
     }
+    // в числе аргументов учитывается имя программы
     const bool demo = argc == 2 && option == "--demo";
     const bool customFile = argc == 3 && option == "--data" && argv[2][0] != '\0'
                             && std::string_view(argv[2]) != ":memory:";
@@ -292,6 +305,7 @@ int main(int argc, char* argv[]) {
         return 2;
     }
     try {
+        // демонстрационная база живёт в памяти до выхода из программы
         SqliteExpenseRepository repository(demo ? ":memory:" : customFile ? argv[2] : "expenses.sqlite3");
         if (demo) {
             seedDemo(repository);

@@ -2,6 +2,7 @@ CXX = c++
 CPPFLAGS += -Isrc
 CXXFLAGS += -std=c++17 -Wall -Wextra -Wpedantic
 LDLIBS += -lsqlite3
+# параметры GoogleTest нужны только при сборке тестов
 PKG_CONFIG ?= pkg-config
 GTEST_CFLAGS = $(shell $(PKG_CONFIG) --cflags gtest_main 2>/dev/null)
 GTEST_LIBS = $(shell $(PKG_CONFIG) --libs gtest_main 2>/dev/null)

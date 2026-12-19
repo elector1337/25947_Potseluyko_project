@@ -12,6 +12,7 @@ namespace {
     throw std::runtime_error(std::string(action) + ": " + message);
 }
 
+// владеет подготовленным запросом и освобождает его при выходе из области видимости
 class Statement {
 public:
     Statement(sqlite3* database, const std::string& sql) : database_(database) {
@@ -29,9 +30,11 @@ public:
     }
 
     void bind(int index, const std::string& value) {
+        // просим SQLite скопировать текст, чтобы он оставался доступен запросу
         check(sqlite3_bind_text(statement_, index, value.c_str(), -1, SQLITE_TRANSIENT));
     }
 
+    // возвращает true, пока запрос выдаёт строки, и false после завершения
     bool next() {
         const int result = sqlite3_step(statement_);
         if (result == SQLITE_ROW) {
@@ -50,6 +53,7 @@ public:
         if (!value) {
             databaseError(database_, "Не удалось прочитать поле");
         }
+        // копируем данные из буфера SQLite, пока запрос стоит на текущей строке
         return std::string(reinterpret_cast<const char*>(value), sqlite3_column_bytes(statement_, column));
     }
 
@@ -65,12 +69,14 @@ private:
 };
 
 void bindExpense(Statement& query, const Expense& expense) {
+    // добавление и обновление используют один порядок первых четырёх параметров
     query.bind(1, expense.date().iso());
     query.bind(2, static_cast<int>(expense.category()));
     query.bind(3, expense.amount());
     query.bind(4, expense.note());
 }
 
+// читаем поля в порядке SELECT и восстанавливаем объект расхода
 Entry readEntry(const Statement& query) {
     return {
         query.number(0),
@@ -92,10 +98,12 @@ SqliteExpenseRepository::SqliteExpenseRepository(const std::string& path) {
     sqlite3* database = nullptr;
     const int result = sqlite3_open_v2(path.c_str(), &database,
                                       SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr);
+    // берём указатель под управление до обработки ошибки открытия
     database_.reset(database);
     if (result != SQLITE_OK) {
         databaseError(database, "Не удалось открыть базу");
     }
+    // даём другой операции до двух секунд освободить заблокированную базу
     if (sqlite3_busy_timeout(database, 2000) != SQLITE_OK) {
         databaseError(database, "Не удалось настроить подключение");
     }
@@ -111,6 +119,7 @@ SqliteExpenseRepository::SqliteExpenseRepository(const std::string& path) {
         )
     )");
     table.next();
+    // индекс помогает выбирать записи за период и сортировать журнал
     Statement index(database, "CREATE INDEX IF NOT EXISTS expenses_by_date ON expenses(spent_on, id)");
     index.next();
 }
@@ -120,6 +129,7 @@ ExpenseId SqliteExpenseRepository::add(const Expense& expense) {
                     "INSERT INTO expenses(spent_on, category, amount, note) VALUES (?1, ?2, ?3, ?4)");
     bindExpense(query, expense);
     query.next();
+    // возвращаем номер, который база присвоила новой записи
     return sqlite3_last_insert_rowid(database_.get());
 }
 
@@ -129,10 +139,12 @@ std::optional<Entry> SqliteExpenseRepository::find(ExpenseId id) const {
     if (query.next()) {
         return readEntry(query);
     }
+    // отсутствие строки по этому номеру представлено пустым optional
     return std::nullopt;
 }
 
 std::vector<Entry> SqliteExpenseRepository::list(const Filter& filter) const {
+    // начальное условие позволяет добавлять каждый выбранный фильтр через AND
     std::string sql = std::string(selectEntries) + " WHERE 1 = 1";
     if (filter.from()) {
         sql += " AND spent_on >= ?1";
@@ -143,6 +155,7 @@ std::vector<Entry> SqliteExpenseRepository::list(const Filter& filter) const {
     if (filter.category()) {
         sql += " AND category = ?3";
     }
+    // среди расходов за один день первым показываем расход с большим номером
     sql += " ORDER BY spent_on DESC, id DESC";
 
     Statement query(database_.get(), sql);
@@ -164,6 +177,7 @@ std::vector<Entry> SqliteExpenseRepository::list(const Filter& filter) const {
 }
 
 bool SqliteExpenseRepository::update(const Entry& previous, const Expense& expense) {
+    // проверка версии защищает более свежие изменения от перезаписи
     Statement query(database_.get(), R"(
         UPDATE expenses
         SET spent_on = ?1, category = ?2, amount = ?3, note = ?4, version = version + 1
@@ -173,10 +187,12 @@ bool SqliteExpenseRepository::update(const Entry& previous, const Expense& expen
     query.bind(5, previous.id);
     query.bind(6, previous.version);
     query.next();
+    // ноль изменённых строк означает, что номер или версия больше не совпадают
     return sqlite3_changes(database_.get()) == 1;
 }
 
 bool SqliteExpenseRepository::remove(const Entry& previous) {
+    // удаляем только версию записи, которую показали перед подтверждением
     Statement query(database_.get(), "DELETE FROM expenses WHERE id = ?1 AND version = ?2");
     query.bind(1, previous.id);
     query.bind(2, previous.version);

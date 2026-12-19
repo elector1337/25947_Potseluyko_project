@@ -15,6 +15,7 @@ TEST(DateTest, AcceptsLeapDays) {
 
 TEST(DateTest, RejectsInvalidDates) {
     for (const auto* date : {"1900-02-29", "2026-04-31", "2026-2-01", "2026-01-00", "0000-01-01"}) {
+        // при сбое будет видно, на какой дате упала проверка
         SCOPED_TRACE(date);
         EXPECT_THROW(Date::parse(date), std::invalid_argument);
     }
@@ -50,6 +51,7 @@ TEST(ReportTest, ReturnsZeroTotalsForEmptySelection) {
 
 class ExpenseRepositoryTest : public testing::Test {
 protected:
+    // каждый тест получает свою базу с одинаковыми исходными расходами
     void SetUp() override {
         first = repository.add(Expense(october, Category::Groceries, 10, "Крупа"));
         second = repository.add(Expense(november, Category::Groceries, 20, "Овощи"));
@@ -66,6 +68,7 @@ protected:
 
 TEST_F(ExpenseRepositoryTest, SortsByDateAndIdAndPreservesNotes) {
     const auto entries = repository.list({});
+    // проверяем размер до обращения к элементам по индексу
     ASSERT_EQ(entries.size(), 3u);
     EXPECT_EQ(entries[0].id, third);
     EXPECT_EQ(entries[1].id, second);
@@ -73,10 +76,12 @@ TEST_F(ExpenseRepositoryTest, SortsByDateAndIdAndPreservesNotes) {
 
     const auto entry = repository.find(third);
     ASSERT_TRUE(entry.has_value());
+    // апостроф в комментарии должен сохраниться как обычный символ
     EXPECT_EQ(entry->expense.note(), "Билет 'туда'");
 }
 
 TEST_F(ExpenseRepositoryTest, CombinesCategoryAndInclusiveDateFilters) {
+    // одинаковые границы оставляют расходы за один календарный день
     const auto onBoundary = repository.list(Filter(october, october));
     ASSERT_EQ(onBoundary.size(), 1u);
     EXPECT_EQ(onBoundary.front().id, first);
@@ -114,6 +119,7 @@ TEST_F(ExpenseRepositoryTest, RejectsChangesUsingAnOldVersion) {
     ASSERT_TRUE(oldEntry.has_value());
     const Expense moved(november, Category::Transport, 25, "");
     ASSERT_TRUE(repository.update(*oldEntry, moved));
+    // после обновления пробуем изменить и удалить запись по прежней версии
     EXPECT_FALSE(repository.update(*oldEntry, moved));
     EXPECT_FALSE(repository.remove(*oldEntry));
 }
@@ -123,6 +129,7 @@ TEST_F(ExpenseRepositoryTest, RecalculatesReportsAfterUpdateAndRemoval) {
     ASSERT_TRUE(oldEntry.has_value());
     const Expense moved(november, Category::Transport, 25, "");
     ASSERT_TRUE(repository.update(*oldEntry, moved));
+    // после переноса единственного октябрьского расхода в отчёте остаётся ноябрь
     const auto byMonth = MonthlyReport{}.calculate(repository.list({}));
     ASSERT_EQ(byMonth.rows.size(), 1u);
     EXPECT_EQ(byMonth.rows.front().label, "2026-11");
