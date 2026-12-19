@@ -10,10 +10,20 @@
 namespace finance {
 namespace {
 
+bool isDigit(char ch) {
+    return ch >= '0' && ch <= '9';
+}
+
+bool isControlCharacter(unsigned char ch) {
+    return ch < 32 || ch == 127;
+}
+
+bool compareAmounts(const ReportRow& first, const ReportRow& second) {
+    return first.totals.amount > second.totals.amount;
+}
+
 bool digits(std::string_view text) {
-    return !text.empty() && std::all_of(text.begin(), text.end(), [](char ch) {
-        return ch >= '0' && ch <= '9';
-    });
+    return !text.empty() && std::all_of(text.begin(), text.end(), isDigit);
 }
 
 int datePart(std::string_view text) {
@@ -135,9 +145,7 @@ Expense::Expense(Date date, Category category, Kopecks amount, std::string note)
         throw std::invalid_argument("Допустимая сумма от 0,01 до 999 999 999,99 ₽.");
     }
     // ограничиваем длину в байтах и исключаем управляющие символы при выводе в терминал
-    if (note_.size() > 512 || std::any_of(note_.begin(), note_.end(), [](unsigned char ch) {
-        return ch < 32 || ch == 127;
-    })) {
+    if (note_.size() > 512 || std::any_of(note_.begin(), note_.end(), isControlCharacter)) {
         throw std::invalid_argument("Комментарий должен занимать до 512 байт без управляющих символов.");
     }
 }
@@ -189,9 +197,7 @@ std::string CategoryReport::group(const Expense& expense) const {
 
 void CategoryReport::order(std::vector<ReportRow>& rows) const {
     // при равных суммах сохраняем порядок категорий из карты
-    std::stable_sort(rows.begin(), rows.end(), [](const ReportRow& first, const ReportRow& second) {
-        return first.totals.amount > second.totals.amount;
-    });
+    std::stable_sort(rows.begin(), rows.end(), compareAmounts);
 }
 
 std::string_view MonthlyReport::title() const { return "Расходы по месяцам"; }

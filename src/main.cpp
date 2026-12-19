@@ -127,64 +127,104 @@ private:
     }
 
     // при редактировании пустой ввод сохраняет прежнее значение
+    static Date readDate(const Expense* current) {
+        while (true) {
+            const auto value = ask("Дата (ГГГГ-ММ-ДД)");
+            if (current && value.empty()) {
+                return current->date();
+            }
+            try {
+                return Date::parse(value);
+            } catch (const std::invalid_argument& error) {
+                std::cout << error.what() << '\n';
+            }
+        }
+    }
+
+    static Kopecks readAmount(const Expense* current) {
+        while (true) {
+            const auto value = ask("Сумма в рублях");
+            if (current && value.empty()) {
+                return current->amount();
+            }
+            try {
+                return parseAmount(value);
+            } catch (const std::invalid_argument& error) {
+                std::cout << error.what() << '\n';
+            }
+        }
+    }
+
+    static Category readCategory(const Expense* current) {
+        printCategories();
+        while (true) {
+            const auto value = ask("Категория");
+            if (current && value.empty()) {
+                return current->category();
+            }
+            try {
+                return parseCategory(value);
+            } catch (const std::invalid_argument& error) {
+                std::cout << error.what() << '\n';
+            }
+        }
+    }
+
     static Expense readExpense(const Expense* current = nullptr) {
         if (current) {
             std::cout << "Пустая строка сохраняет текущее значение. Дефис очищает комментарий.\n";
         }
-        const auto date = read("Дата (ГГГГ-ММ-ДД)", [current](const auto& value) {
-            if (current && value.empty()) {
-                return current->date();
+        const auto date = readDate(current);
+        const auto amount = readAmount(current);
+        const auto category = readCategory(current);
+        while (true) {
+            auto note = ask("Комментарий");
+            if (current && note.empty()) {
+                note = current->note();
+            } else if (current && note == "-") {
+                // дефис очищает комментарий только в режиме редактирования
+                note.clear();
             }
-            return Date::parse(value);
-        });
-        const auto amount = read("Сумма в рублях", [current](const auto& value) {
-            if (current && value.empty()) {
-                return current->amount();
+            try {
+                return Expense(date, category, amount, note);
+            } catch (const std::invalid_argument& error) {
+                std::cout << error.what() << '\n';
             }
-            return parseAmount(value);
-        });
-        printCategories();
-        const auto category = read("Категория", [current](const auto& value) {
-            if (current && value.empty()) {
-                return current->category();
+        }
+    }
+
+    static std::optional<Date> optionalDate(const std::string& value) {
+        if (value.empty()) {
+            return std::nullopt;
+        }
+        return Date::parse(value);
+    }
+
+    static std::optional<Category> optionalCategory(const std::string& value) {
+        if (value.empty()) {
+            return std::nullopt;
+        }
+        return parseCategory(value);
+    }
+
+    static Filter readPeriod() {
+        const auto from = read("С даты (ГГГГ-ММ-ДД)", optionalDate);
+        // при ошибке периода повторно запрашиваем только конечную дату
+        while (true) {
+            const auto to = read("По дату (ГГГГ-ММ-ДД)", optionalDate);
+            try {
+                return Filter(from, to);
+            } catch (const std::invalid_argument& error) {
+                std::cout << error.what() << '\n';
             }
-            return parseCategory(value);
-        });
-        return read("Комментарий", [&](const std::string& value) {
-            if (current && value.empty()) {
-                return Expense(date, category, amount, current->note());
-            }
-            // дефис очищает комментарий только в режиме редактирования
-            if (current && value == "-") {
-                return Expense(date, category, amount, {});
-            }
-            return Expense(date, category, amount, value);
-        });
+        }
     }
 
     static Filter readFilter() {
         std::cout << "Оставьте поле пустым, чтобы пропустить фильтр. Даты включены в период.\n";
-        const auto from = read("С даты (ГГГГ-ММ-ДД)", [](const auto& value) -> std::optional<Date> {
-            if (value.empty()) {
-                return std::nullopt;
-            }
-            return Date::parse(value);
-        });
-        // проверяем обе границы сразу, чтобы повторно запросить только конечную дату
-        const auto period = read("По дату (ГГГГ-ММ-ДД)", [&](const auto& value) {
-            std::optional<Date> to;
-            if (!value.empty()) {
-                to = Date::parse(value);
-            }
-            return Filter(from, to);
-        });
+        const auto period = readPeriod();
         printCategories();
-        const auto category = read("Категория (Enter · все)", [](const auto& value) -> std::optional<Category> {
-            if (value.empty()) {
-                return std::nullopt;
-            }
-            return parseCategory(value);
-        });
+        const auto category = read("Категория (Enter · все)", optionalCategory);
         return Filter(period.from(), period.to(), category);
     }
 
@@ -227,17 +267,19 @@ private:
         }
     }
 
+    static bool parseConfirmation(const std::string& value) {
+        if (value != "д" && value != "н") {
+            throw std::invalid_argument("Введите «д» для удаления или «н» для отмены.");
+        }
+        return value == "д";
+    }
+
     void remove() {
         const auto entry = selectExpense();
         if (!entry) {
             return;
         }
-        const auto confirmed = read("Удалить расход? (д/н)", [](const auto& value) {
-            if (value != "д" && value != "н") {
-                throw std::invalid_argument("Введите «д» для удаления или «н» для отмены.");
-            }
-            return value == "д";
-        });
+        const auto confirmed = read("Удалить расход? (д/н)", parseConfirmation);
         if (!confirmed) {
             std::cout << "Удаление отменено.\n";
         } else if (repository_.remove(*entry)) {
